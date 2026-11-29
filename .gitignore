@@ -1,0 +1,3 @@
+/target/
+*.pdb
+build_release.ps1
