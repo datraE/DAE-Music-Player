@@ -1,2 +1,2 @@
 # DAE-Music-Player
-Solo music player project use rust
+Solo with ai music player project use rust
