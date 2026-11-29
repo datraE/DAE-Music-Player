@@ -28,3 +28,6 @@ Pengguna memiliki kendali penuh untuk berhenti menggunakan sinkronisasi dan meng
 - Klik tombol **Keluar** di menu *Akun & Pengaturan* dalam aplikasi.
 - Cabut akses aplikasi melalui **Akun Google → Keamanan → Koneksi ke aplikasi pihak ketiga**.
 - Hapus data lokal di `%APPDATA%\pemutar_musik` pada perangkat pengguna.
+
+## 6. Kontak
+geminidd001@gmail.com
