@@ -2703,7 +2703,7 @@ impl eframe::App for SpatialPlayerApp {
                             if ui
                                 .add_sized(
                                     [ui.available_width(), 28.0],
-                                    egui::Button::new(RichText::new("Tambah File Lagu").size(12.0).color(TEXT_INK)).fill(Color32::TRANSPARENT),
+                                    egui::Button::new(RichText::new("Tambah File Lagu").size(12.0).color(text_ink())).fill(Color32::TRANSPARENT),
                                 )
                                 .clicked()
                             {
@@ -2719,7 +2719,7 @@ impl eframe::App for SpatialPlayerApp {
                             if ui
                                 .add_sized(
                                     [ui.available_width(), 28.0],
-                                    egui::Button::new(RichText::new("Buka Folder Musik").size(12.0).color(TEXT_INK)).fill(Color32::TRANSPARENT),
+                                    egui::Button::new(RichText::new("Buka Folder Musik").size(12.0).color(text_ink())).fill(Color32::TRANSPARENT),
                                 )
                                 .clicked()
                             {

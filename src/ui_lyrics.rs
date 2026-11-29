@@ -822,71 +822,47 @@ impl SpatialPlayerApp {
         if zoom_reveal > 0.01 {
             let y_slide = (1.0 - zoom_reveal) * 4.0;
             let z_pos = Pos2::new(
-                panel_rect.right() - card_pad_x - 122.0,
-                panel_rect.bottom() - 28.0 + y_slide,
+                panel_rect.right() - card_pad_x - 116.0,
+                panel_rect.bottom() - 26.0 + y_slide,
             );
-            egui::Area::new(ui.scope_id().with("lyr_zoom_area"))
+            egui::Area::new(egui::Id::from(egui::ViewportId::ROOT).with("lyr_zoom_area"))
                 .order(egui::Order::Foreground)
                 .fixed_pos(z_pos)
                 .show(&ctx, |ui| {
                     ui.set_opacity(zoom_reveal);
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        let r_m = ui.add_sized(
-                            [24.0, 22.0],
-                            egui::Button::new(
-                                RichText::new("-")
-                                    .size(15.0)
-                                    .strong()
-                                    .color(Color32::from_white_alpha(225)),
-                            )
-                            .fill(Color32::TRANSPARENT),
-                        );
-                        if r_m.hovered() {
-                            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                        }
-                        if r_m.on_hover_text("Perkecil teks lirik").clicked() {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+
+                        let (mr, mresp) = ui.allocate_exact_size(Vec2::new(22.0, 22.0), egui::Sense::click());
+                        let mc = if mresp.hovered() { Color32::WHITE } else { Color32::from_white_alpha(155) };
+                        ui.painter().text(mr.center(), egui::Align2::CENTER_CENTER, "-", egui::FontId::proportional(16.0), mc);
+                        if mresp.hovered() { ctx.set_cursor_icon(egui::CursorIcon::PointingHand); }
+                        if mresp.on_hover_text("Perkecil teks lirik").clicked() {
                             lyr_scale = (lyr_scale - 0.10).max(0.50);
                             ctx.request_repaint();
                         }
 
-                        let r_p = ui.add_sized(
-                            [42.0, 22.0],
-                            egui::Button::new(
-                                RichText::new(format!("{:.0}%", lyr_scale * 100.0))
-                                    .size(11.5)
-                                    .color(Color32::from_white_alpha(185)),
-                            )
-                            .fill(Color32::TRANSPARENT),
-                        );
-                        if r_p.hovered() {
-                            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                        }
-                        if r_p.on_hover_text("Reset ukuran (100%)").clicked() {
+                        let (pr, presp) = ui.allocate_exact_size(Vec2::new(40.0, 22.0), egui::Sense::click());
+                        let pc = if presp.hovered() { Color32::WHITE } else { Color32::from_white_alpha(155) };
+                        ui.painter().text(pr.center(), egui::Align2::CENTER_CENTER, format!("{:.0}%", lyr_scale * 100.0), egui::FontId::proportional(11.5), pc);
+                        if presp.hovered() { ctx.set_cursor_icon(egui::CursorIcon::PointingHand); }
+                        if presp.on_hover_text("Reset ukuran (100%)").clicked() {
                             lyr_scale = 1.0;
                             ctx.request_repaint();
                         }
 
-                        let r_pl = ui.add_sized(
-                            [24.0, 22.0],
-                            egui::Button::new(
-                                RichText::new("+")
-                                    .size(15.0)
-                                    .strong()
-                                    .color(Color32::from_white_alpha(225)),
-                            )
-                            .fill(Color32::TRANSPARENT),
-                        );
-                        if r_pl.hovered() {
-                            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                        }
-                        if r_pl.on_hover_text("Perbesar teks lirik").clicked() {
+                        let (plr, plresp) = ui.allocate_exact_size(Vec2::new(22.0, 22.0), egui::Sense::click());
+                        let plc = if plresp.hovered() { Color32::WHITE } else { Color32::from_white_alpha(155) };
+                        ui.painter().text(plr.center(), egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(16.0), plc);
+                        if plresp.hovered() { ctx.set_cursor_icon(egui::CursorIcon::PointingHand); }
+                        if plresp.on_hover_text("Perbesar teks lirik").clicked() {
                             lyr_scale = (lyr_scale + 0.10).min(1.60);
                             ctx.request_repaint();
                         }
                     });
                 });
         }
+        ctx.data_mut(|d| d.insert_temp(lyr_scale_id, lyr_scale));
 
         if close_now {
             if self.lyrics_fullscreen {
