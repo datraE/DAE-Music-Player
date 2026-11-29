@@ -9,6 +9,7 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 lofty = "0.25.5"
 rfd = "0.18.0"
 rodio = "0.23.0"
+chrono = "0.4"
 serde_json = "1.0.154"
 ureq = "3.5.2"
 

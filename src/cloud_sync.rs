@@ -22,6 +22,7 @@ pub struct SyncResult {
     pub ok: bool,
     pub message: String,
     pub pulled_profile: Option<(String, String, u64, Option<Vec<u8>>)>,
+    #[allow(dead_code)]
     pub synced_events: usize,
 }
 
@@ -155,7 +156,8 @@ pub fn get_or_create_device_id() -> String {
 }
 
 pub fn pending_events_path() -> PathBuf { app_data_dir().join("pending_events.jsonl") }
-fn synced_events_path() -> PathBuf { app_data_dir().join("synced_events.jsonl") }
+pub fn synced_events_path() -> PathBuf { app_data_dir().join("synced_events.jsonl") }
+pub fn remote_events_path() -> PathBuf { app_data_dir().join("remote_events.jsonl") }
 
 pub fn log_play_event(device_id: &str, title: &str, artist: &str, album: &str, duration_secs: u64, listened_secs: u64) {
     let ts = now_secs();
@@ -284,6 +286,31 @@ fn drive_find_file(agent: &Agent, token: &str, name: &str) -> Result<Option<Stri
     Ok(v.get("files").and_then(|f| f.as_array()).and_then(|a| a.first()).and_then(|x| x.get("id")).and_then(|x| x.as_str()).map(|x| x.to_string()))
 }
 
+fn drive_list_event_files(agent: &Agent, token: &str) -> Result<Vec<(String, String)>, String> {
+    let q = "name contains 'events_' and trashed=false";
+    let url = format!(
+        "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=100&fields=files(id,name)&q={}",
+        url_encode(q)
+    );
+    let mut resp = agent.get(&url).header("Authorization", &format!("Bearer {}", token)).call().map_err(|e| format!("Drive list events gagal: {}", e))?;
+    let s = resp.body_mut().read_to_string().map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_str(&s).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    if let Some(arr) = v.get("files").and_then(|f| f.as_array()) {
+        for item in arr {
+            if let (Some(id), Some(name)) = (
+                item.get("id").and_then(|x| x.as_str()),
+                item.get("name").and_then(|x| x.as_str()),
+            ) {
+                if name.starts_with("events_") && name.ends_with(".json") {
+                    out.push((id.to_string(), name.to_string()));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn drive_download_text(agent: &Agent, token: &str, file_id: &str) -> Result<String, String> {
     let url = format!("https://www.googleapis.com/drive/v3/files/{}?alt=media", file_id);
     let mut resp = agent.get(&url).header("Authorization", &format!("Bearer {}", token)).call().map_err(|e| format!("Drive download gagal: {}", e))?;
@@ -392,6 +419,37 @@ pub fn sync_with_drive(
             let _ = write!(sf, "{}", pending_raw);
         }
         let _ = fs::write(pending_events_path(), "");
+    }
+
+    let need_pull_events = force_pull_on_login
+        || fs::metadata(remote_events_path())
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .map(|d| d.as_secs() >= 900)
+            .unwrap_or(true);
+    if need_pull_events {
+        if let Ok(files) = drive_list_event_files(&agent, &token) {
+            let mut seen_ids = std::collections::HashSet::new();
+            let mut all_lines = String::new();
+            for (fid, _) in files {
+                if let Ok(txt) = drive_download_text(&agent, &token, &fid) {
+                    if let Ok(arr) = serde_json::from_str::<Vec<Value>>(&txt) {
+                        for item in arr {
+                            let eid = item.get("event_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            if !eid.is_empty() && seen_ids.insert(eid) {
+                                all_lines.push_str(&item.to_string());
+                                all_lines.push('\n');
+                            }
+                        }
+                    }
+                }
+            }
+            if !all_lines.is_empty() {
+                let _ = fs::create_dir_all(app_data_dir());
+                let _ = fs::write(remote_events_path(), all_lines);
+            }
+        }
     }
 
     SyncResult { ok: true, message: "Sinkronisasi Drive berhasil".to_string(), pulled_profile, synced_events }

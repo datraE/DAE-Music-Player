@@ -229,8 +229,7 @@ impl SpatialPlayerApp {
         if self.lyrics_fullscreen {
             big_t = big_t.max(0.85);
         }
-        let lyr_scale_id = egui::Id::from(egui::ViewportId::ROOT).with("lyrics_user_font_scale");
-        let mut lyr_scale = ctx.data_mut(|d| *d.get_temp_mut_or(lyr_scale_id, 1.0_f32));
+        let mut lyr_scale = self.lyrics_font_scale.clamp(0.50, 1.60);
         let left_w = (avail_w * (0.36 - 0.04 * big_t)).clamp(190.0, 320.0 + 110.0 * big_t);
         let right_w = (avail_w - left_w - 22.0).max(200.0);
 
@@ -838,7 +837,7 @@ impl SpatialPlayerApp {
                         ui.painter().text(mr.center(), egui::Align2::CENTER_CENTER, "-", egui::FontId::proportional(16.0), mc);
                         if mresp.hovered() { ctx.set_cursor_icon(egui::CursorIcon::PointingHand); }
                         if mresp.on_hover_text("Perkecil teks lirik").clicked() {
-                            lyr_scale = (lyr_scale - 0.10).max(0.50);
+                            lyr_scale = (((lyr_scale - 0.10) * 10.0).round() / 10.0).clamp(0.50, 1.60);
                             ctx.request_repaint();
                         }
 
@@ -856,13 +855,16 @@ impl SpatialPlayerApp {
                         ui.painter().text(plr.center(), egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(16.0), plc);
                         if plresp.hovered() { ctx.set_cursor_icon(egui::CursorIcon::PointingHand); }
                         if plresp.on_hover_text("Perbesar teks lirik").clicked() {
-                            lyr_scale = (lyr_scale + 0.10).min(1.60);
+                            lyr_scale = (((lyr_scale + 0.10) * 10.0).round() / 10.0).clamp(0.50, 1.60);
                             ctx.request_repaint();
                         }
                     });
                 });
         }
-        ctx.data_mut(|d| d.insert_temp(lyr_scale_id, lyr_scale));
+        if (lyr_scale - self.lyrics_font_scale).abs() > 0.001 {
+            self.lyrics_font_scale = lyr_scale;
+            self.save_user_data();
+        }
 
         if close_now {
             if self.lyrics_fullscreen {

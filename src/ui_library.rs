@@ -64,6 +64,39 @@ impl SpatialPlayerApp {
                     .color(text_muted()),
             );
 
+            if self.page == Page::Home {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let (wr, wresp) = ui.allocate_exact_size(Vec2::new(124.0, 28.0), egui::Sense::click());
+                    let hov = wresp.hovered();
+                    let fill_bg = if hov {
+                        ACCENT_WARM
+                    } else {
+                        lerp_color(bg_pill(), ACCENT_WARM, 0.16)
+                    };
+                    ui.painter().rect_filled(wr, CornerRadius::same(14), fill_bg);
+                    ui.painter().rect_stroke(
+                        wr,
+                        CornerRadius::same(14),
+                        Stroke::new(1.0, if hov { ACCENT_WARM } else { Color32::from_rgba_unmultiplied(ACCENT_WARM.r(), ACCENT_WARM.g(), ACCENT_WARM.b(), 120) }),
+                        egui::StrokeKind::Inside,
+                    );
+                    let star_c = Pos2::new(wr.left() + 17.0, wr.center().y);
+                    let fg = if hov { Color32::WHITE } else { text_ink() };
+                    ui_wrapped::draw_icon_sparkle(ui.painter(), star_c, 5.8, if hov { Color32::WHITE } else { ACCENT_WARM });
+                    ui.painter().text(
+                        Pos2::new(wr.left() + 28.0, wr.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        "DAE Wrapped",
+                        egui::FontId::proportional(11.5),
+                        fg,
+                    );
+                    if hov { ctx.set_cursor_icon(egui::CursorIcon::PointingHand); }
+                    if wresp.on_hover_text("Kilas Balik Tahunan DAE Wrapped").clicked() {
+                        self.open_wrapped();
+                    }
+                });
+            }
+
             if show_search {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.allocate_ui(Vec2::new(225.0, 30.0), |ui| {
@@ -113,8 +146,8 @@ impl SpatialPlayerApp {
 
                     if self.page == Page::Playlist {
                         ui.add_space(8.0);
-                        let miss_cnt = self.missing_map.len();
-                        let busy_cnt = self.scrape_in_flight.len();
+                        let miss_cnt = self.missing_map.len() + self.missing_artists.len();
+                        let busy_cnt = self.scrape_in_flight.len() + self.artist_in_flight.len();
                         let count = if busy_cnt > 0 { busy_cnt } else { miss_cnt };
                         let bw = if count > 0 {
                             if count >= 10 { 48.0 } else { 42.0 }

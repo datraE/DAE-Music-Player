@@ -11,6 +11,8 @@ mod ui_library;
 mod ui_playlist;
 mod ui_lyrics;
 mod ui_theme;
+mod ui_wrapped;
+mod wrapped;
 
 use audio::*;
 use ui_theme::*;
@@ -171,6 +173,10 @@ struct SpatialPlayerApp {
     scrape_batch_total: usize,
     scrape_batch_done: usize,
     just_finished_rows: HashMap<PathBuf, f32>,
+    missing_artists: Vec<String>,
+    artist_job_tx: Sender<String>,
+    artist_res_rx: Receiver<(String, Option<scraper::ArtistInfo>)>,
+    artist_in_flight: Vec<String>,
     toasts: Vec<(String, std::time::Instant)>,
     parallax: Vec2,
     eq_enabled: bool,
@@ -185,6 +191,15 @@ struct SpatialPlayerApp {
     floating_lyrics: bool,
     lyrics_lines: Vec<ui_lyrics::LyricLine>,
     lyrics_is_synced: bool,
+    lyrics_font_scale: f32,
+    wrapped_open: bool,
+    wrapped_slide: u8,
+    wrapped_year: i32,
+    wrapped_preview_unlock: bool,
+    wrapped_events: Vec<wrapped::PlayEvent>,
+    wrapped_stats: Option<wrapped::WrappedStats>,
+    wrapped_shot_pending: Option<PathBuf>,
+    wrapped_shot_msg: Arc<std::sync::Mutex<Option<String>>>,
     active_bg_color: Color32,
     bar_height: f32,
     pl_detail_open: bool,
@@ -254,6 +269,18 @@ impl SpatialPlayerApp {
             }
         });
 
+        let (art_job_tx, art_job_rx) = mpsc::channel::<String>();
+        let (art_res_tx, art_res_rx) = mpsc::channel::<(String, Option<scraper::ArtistInfo>)>();
+        let art_cancel = Arc::clone(&scrape_cancel);
+        thread::spawn(move || {
+            while let Ok(artist_name) = art_job_rx.recv() {
+                if art_cancel.load(Ordering::Relaxed) {
+                    continue;
+                }
+                let info = scraper::fetch_and_save_artist(&artist_name);
+                let _ = art_res_tx.send((artist_name, info));
+            }
+        });
         let (cloud_tx, cloud_rx) = mpsc::channel::<CloudReply>();
         let (tr_job_tx, tr_job_rx) = mpsc::channel::<TransJob>();
         let (tr_res_tx, tr_res_rx) = mpsc::channel::<translator::TranslationResult>();
@@ -327,6 +354,10 @@ impl SpatialPlayerApp {
             scrape_batch_total: 0,
             scrape_batch_done: 0,
             just_finished_rows: HashMap::new(),
+            missing_artists: Vec::new(),
+            artist_job_tx: art_job_tx,
+            artist_res_rx: art_res_rx,
+            artist_in_flight: Vec::new(),
             toasts: Vec::new(),
             parallax: Vec2::ZERO,
             eq_enabled: true,
@@ -361,6 +392,15 @@ impl SpatialPlayerApp {
             floating_lyrics: false,
             lyrics_lines: Vec::new(),
             lyrics_is_synced: false,
+            lyrics_font_scale: 1.0,
+            wrapped_open: false,
+            wrapped_slide: 0,
+            wrapped_year: wrapped::release_status_now().0,
+            wrapped_preview_unlock: false,
+            wrapped_events: Vec::new(),
+            wrapped_stats: None,
+            wrapped_shot_pending: None,
+            wrapped_shot_msg: Arc::new(std::sync::Mutex::new(None)),
             active_bg_color: Color32::from_rgb(36, 42, 52),
             bar_height: 66.0,
             pl_detail_open: false,
@@ -832,6 +872,9 @@ impl SpatialPlayerApp {
             Some(_) if self.repeat == RepeatMode::All => self.play_index(ctx, q[0]),
             None => self.play_index(ctx, q[0]),
             _ => {
+                self.flush_listen_event();
+                self.track_listen_secs = 0.0;
+                self.track_logged_current = false;
                 self.player.clear();
                 self.is_playing = false;
             }
@@ -885,6 +928,9 @@ impl SpatialPlayerApp {
         }
         let removed_path = self.tracks[idx].path.clone();
         if self.current_index == Some(idx) {
+            self.flush_listen_event();
+            self.track_listen_secs = 0.0;
+            self.track_logged_current = false;
             self.player.clear();
             self.is_playing = false;
             self.current_index = None;
@@ -1109,12 +1155,40 @@ impl SpatialPlayerApp {
 
     fn refresh_missing_metadata(&mut self) {
         self.missing_map.clear();
+        let mut seen_art = HashSet::new();
+        let mut active_artists = Vec::new();
+        let mut miss_art = Vec::new();
         for t in &self.tracks {
             let info = scraper::check_missing_metadata(&t.path, &t.title, &t.artist, &t.album);
             if info.any() {
                 self.missing_map.insert(t.path.clone(), info);
             }
+            let a = t.artist.trim();
+            if !a.is_empty() && a != "Artis Tidak Diketahui" && seen_art.insert(a.to_lowercase()) {
+                active_artists.push(a.to_string());
+                if !scraper::artist_info_path(a).exists() {
+                    miss_art.push(a.to_string());
+                }
+            }
         }
+        miss_art.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+        scraper::cleanup_unused_artists(&active_artists);
+        let art_dir = scraper::artists_cache_dir();
+        self.thumb_cache.retain(|p, _| !p.starts_with(&art_dir) || p.exists());
+        self.missing_artists = miss_art;
+    }
+
+    fn queue_scrape_artist(&mut self, artist: String) {
+        let clean = artist.trim().to_string();
+        if clean.is_empty() || clean == "Artis Tidak Diketahui" {
+            return;
+        }
+        if self.artist_in_flight.iter().any(|a| a.eq_ignore_ascii_case(&clean)) {
+            return;
+        }
+        self.scrape_cancel.store(false, Ordering::Relaxed);
+        self.artist_in_flight.push(clean.clone());
+        let _ = self.artist_job_tx.send(clean);
     }
 
     fn queue_scrape_track(&mut self, idx: usize) {
@@ -1155,12 +1229,30 @@ impl SpatialPlayerApp {
                 self.queue_scrape_track(idx);
             }
         }
+        let arts = self.missing_artists.clone();
+        for art in arts {
+            self.queue_scrape_artist(art);
+        }
     }
 
     fn flush_listen_event(&mut self) {
-        if self.track_logged_current || self.track_listen_secs < 15.0 { return; }
+        if self.track_logged_current { return; }
         if let Some(tr) = self.current_index.and_then(|i| self.tracks.get(i)) {
-            cloud_sync::log_play_event(&self.device_id, &tr.title, &tr.artist, &tr.album, tr.duration.as_secs(), self.track_listen_secs.round() as u64);
+            let dur = tr.duration.as_secs_f32();
+            let min_req = if dur > 1.0 && dur < 60.0 {
+                (dur * 0.5).max(15.0)
+            } else {
+                30.0
+            };
+            if self.track_listen_secs < min_req { return; }
+            cloud_sync::log_play_event(
+                &self.device_id,
+                &tr.title,
+                &tr.artist,
+                &tr.album,
+                tr.duration.as_secs(),
+                self.track_listen_secs.round() as u64,
+            );
             self.track_logged_current = true;
             self.pending_events_cnt = cloud_sync::count_pending_events();
             if self.auto_sync_enabled { self.trigger_drive_sync(false); }
@@ -1276,8 +1368,8 @@ impl SpatialPlayerApp {
                             self.save_user_data();
                         }
                         self.cloud_status = format!("Tersinkron: {}", self.account_email);
-                        if pulled || res.synced_events > 0 {
-                            self.push_toast(format!("Sync Drive selesai ({} riwayat terkirim)", res.synced_events));
+                        if pulled {
+                            self.push_toast("Profil diperbarui dari Google Drive".to_string());
                         }
                     } else {
                         self.cloud_status = format!("Tunda (offline): {}", res.message);
@@ -1382,6 +1474,23 @@ impl SpatialPlayerApp {
                 self.push_toast(format!("Metadata tidak ditemukan: {}", song_name));
             } else {
                 self.push_toast(format!("Metadata dilengkapi: {}", song_name));
+            }
+        }
+
+        while let Ok((art_name, info_opt)) = self.artist_res_rx.try_recv() {
+            let was_active = self.artist_in_flight.iter().any(|a| a.eq_ignore_ascii_case(&art_name));
+            self.artist_in_flight.retain(|a| !a.eq_ignore_ascii_case(&art_name));
+            if !was_active {
+                continue;
+            }
+            self.thumb_cache.remove(&scraper::artist_avatar_path(&art_name));
+            self.refresh_missing_metadata();
+            if let Some(info) = info_opt {
+                if info.has_avatar || !info.genre.is_empty() || !info.bio.is_empty() {
+                    self.push_toast(format!("Info & PP artis diunduh: {}", art_name));
+                } else {
+                    self.push_toast(format!("Info artis tidak ditemukan: {}", art_name));
+                }
             }
         }
     }
@@ -1625,11 +1734,12 @@ impl eframe::App for SpatialPlayerApp {
         self.poll_scrape_results(&ctx);
         self.poll_translation_results(&ctx);
         self.poll_cloud_results(&ctx);
+        let shot_toast = self.wrapped_shot_msg.lock().ok().and_then(|mut g| g.take());
+        if let Some(msg) = shot_toast {
+            self.push_toast(msg);
+        }
         if self.is_playing && !self.player.empty() {
             self.track_listen_secs += ctx.input(|i| i.stable_dt).min(0.25);
-            if !self.track_logged_current && self.track_listen_secs >= 20.0 {
-                self.flush_listen_event();
-            }
         }
                 if self.auto_sync_enabled && !self.cloud_busy && !self.google_refresh_token.is_empty() {
             if self.last_auto_sync.map(|t| t.elapsed().as_secs() >= 60).unwrap_or(true) {
@@ -1652,7 +1762,7 @@ impl eframe::App for SpatialPlayerApp {
             ctx.set_visuals(visuals);
             ctx.data_mut(|d| d.insert_temp(theme_id, self.dark_mode));
         }
-        if !self.scrape_in_flight.is_empty() || !self.just_finished_rows.is_empty() {
+        if !self.scrape_in_flight.is_empty() || !self.artist_in_flight.is_empty() || !self.just_finished_rows.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(33));
         }
         
@@ -1664,6 +1774,11 @@ impl eframe::App for SpatialPlayerApp {
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             self.account_modal_open = false;
+        }
+        if self.wrapped_open
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.wrapped_open = false;
         }
         // Tombol media bawaan keyboard/laptop
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::MediaPlayPause)) {
@@ -2688,6 +2803,7 @@ impl eframe::App for SpatialPlayerApp {
                     });
                 }
                 self.render_account_modal(ui, panel_zone);
+                self.render_wrapped_modal(ui, panel_zone);
 
                 if self.show_add_menu {
                     let menu_rect = Rect::from_min_size(

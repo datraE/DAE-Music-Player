@@ -94,6 +94,7 @@ impl SpatialPlayerApp {
             out.push_str(&format!("[FL_POS]{:.1};{:.1}\n", fx, fy));
         }
         out.push_str(&format!("[DARK_MODE]{}\n", self.dark_mode));
+        out.push_str(&format!("[LYR_SCALE]{:.2}\n", self.lyrics_font_scale.clamp(0.50, 1.60)));
         out.push_str(&format!("[TR1_ON]{}\n", self.trans_line1_enabled));
         out.push_str(&format!("[TR1_MODE]{}\n", self.trans_line1_mode.replace(['\r', '\n'], "")));
         out.push_str(&format!("[TR2_ON]{}\n", self.trans_line2_enabled));
@@ -251,6 +252,12 @@ impl SpatialPlayerApp {
             if let Some(dm) = line.strip_prefix("[DARK_MODE]") {
                 if let Ok(b) = dm.parse::<bool>() {
                     self.dark_mode = b;
+                }
+                continue;
+            }
+            if let Some(ls) = line.strip_prefix("[LYR_SCALE]") {
+                if let Ok(s) = ls.parse::<f32>() {
+                    self.lyrics_font_scale = s.clamp(0.50, 1.60);
                 }
                 continue;
             }

@@ -32,12 +32,13 @@ impl SpatialPlayerApp {
             );
 
             let mut queue_one_idx: Option<usize> = None;
+            let mut queue_artist: Option<String> = None;
             let mut trigger_all = false;
             let mut stop_all = false;
             let mut close_dl = false;
 
-            let is_busy = !self.scrape_in_flight.is_empty();
-            let has_missing = !self.missing_map.is_empty();
+            let is_busy = !self.scrape_in_flight.is_empty() || !self.artist_in_flight.is_empty();
+            let has_missing = !self.missing_map.is_empty() || !self.missing_artists.is_empty();
             let stop_anim = ctx.animate_bool_with_time(
                 ui.scope_id().with("dl_stop_btn_anim"),
                 is_busy,
@@ -91,14 +92,15 @@ impl SpatialPlayerApp {
                                 ui.label(RichText::new("Lengkapi Metadata & Lirik").size(16.0).strong().color(text_ink()));
                                 let sub_txt = if is_busy {
                                     format!(
-                                        "Mengunduh {} lagu ({:.0}% ditemukan)...",
+                                        "Mengunduh {} lagu & {} artis ({:.0}%)...",
                                         self.scrape_in_flight.len(),
+                                        self.artist_in_flight.len(),
                                         smooth_batch_pct * 100.0
                                     )
                                 } else if !has_missing {
-                                    "Semua lagu sudah memiliki Artis, Album, Cover & Lirik!".to_string()
+                                    "Semua lagu, lirik, dan info artis sudah lengkap!".to_string()
                                 } else {
-                                    format!("{} lagu belum memiliki metadata/cover/lirik lengkap", self.missing_map.len())
+                                    format!("{} lagu & {} artis belum lengkap", self.missing_map.len(), self.missing_artists.len())
                                 };
                                 ui.label(RichText::new(sub_txt).size(11.5).color(if is_busy { ACCENT_WARM } else { text_muted() }));
                             });
@@ -183,9 +185,16 @@ impl SpatialPlayerApp {
                             .map(|(i, _)| i)
                             .collect();
 
-                        if missing_indices.is_empty() {
+                        let mut missing_arts = self.missing_artists.clone();
+                        for a in &self.artist_in_flight {
+                            if !missing_arts.iter().any(|x| x.eq_ignore_ascii_case(a)) {
+                                missing_arts.push(a.clone());
+                            }
+                        }
+
+                        if missing_indices.is_empty() && missing_arts.is_empty() {
                             ui.centered_and_justified(|ui| {
-                                ui.label(RichText::new("Semua metadata dan lirik sudah lengkap!").size(13.0).color(text_muted()));
+                                ui.label(RichText::new("Semua metadata, lirik, dan info artis sudah lengkap!").size(13.0).color(text_muted()));
                             });
                             return;
                         }
@@ -327,12 +336,13 @@ impl SpatialPlayerApp {
 
                                                 if row_btn_anim < 0.5 {
                                                     let a = ((1.0 - row_btn_anim * 2.0) * row_alpha * 255.0) as u8;
+                                                    let fg = btn_primary_fg();
                                                     bp.text(
                                                         br.center(),
                                                         egui::Align2::CENTER_CENTER,
                                                         "Download",
                                                         egui::FontId::proportional(11.0),
-                                                        Color32::from_rgba_unmultiplied(255, 255, 255, a),
+                                                        Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), a),
                                                     );
                                                 } else {
                                                     let a = ((row_btn_anim - 0.5) * 2.0 * row_alpha * 255.0) as u8;
@@ -360,6 +370,62 @@ impl SpatialPlayerApp {
                                         });
                                     });
                                 }
+
+                                if !missing_arts.is_empty() {
+                                    ui.add_space(6.0);
+                                    ui.label(RichText::new("Info & Foto Profil Artis").size(11.5).strong().color(ACCENT_WARM));
+                                    ui.add_space(4.0);
+                                    for art_name in missing_arts {
+                                        let in_flight = self.artist_in_flight.iter().any(|a| a.eq_ignore_ascii_case(&art_name));
+                                        let (r, _) = ui.allocate_exact_size(Vec2::new(row_w, 50.0), egui::Sense::hover());
+                                        if !r.intersects(scroll_clip) {
+                                            continue;
+                                        }
+                                        ui.painter().line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(0.8, divider_line()));
+                                        let inner = r.shrink2(Vec2::new(4.0, 6.0));
+                                        let r_left = Rect::from_min_max(inner.left_top(), Pos2::new((inner.right() - 114.0).max(inner.left() + 118.0), inner.bottom()));
+                                        let r_right = Rect::from_min_max(Pos2::new(r_left.right() + 6.0, inner.top()), inner.right_bottom());
+
+                                        ui.scope_builder(UiBuilder::new().max_rect(r_left), |ui| {
+                                            ui.set_clip_rect(r_left.intersect(scroll_clip));
+                                            ui.horizontal_centered(|ui| {
+                                                let (cr, _) = ui.allocate_exact_size(Vec2::splat(34.0), egui::Sense::hover());
+                                                ui.painter().circle_filled(cr.center(), 17.0, Color32::from_rgb(76, 78, 86));
+                                                let ch = art_name.chars().next().unwrap_or('A').to_uppercase().to_string();
+                                                ui.painter().text(cr.center(), egui::Align2::CENTER_CENTER, ch, egui::FontId::proportional(13.0), Color32::WHITE);
+                                                ui.add_space(10.0);
+                                                ui.vertical(|ui| {
+                                                    ui.add(egui::Label::new(RichText::new(&art_name).size(12.5).strong().color(text_ink())).truncate());
+                                                    let st = if in_flight { "Mengunduh PP & info artis..." } else { "Kurang: Foto Profil & Info Artis" };
+                                                    ui.label(RichText::new(st).size(10.5).color(if in_flight { ACCENT_WARM } else { text_muted() }));
+                                                });
+                                            });
+                                        });
+
+                                        ui.scope_builder(UiBuilder::new().max_rect(r_right), |ui| {
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                ui.add_space(14.0);
+                                                let (br, bresp) = ui.allocate_exact_size(Vec2::new(88.0, 26.0), egui::Sense::click());
+                                                let bg = if in_flight {
+                                                    if is_dark() { Color32::from_rgb(56, 48, 38) } else { Color32::from_rgb(245, 240, 232) }
+                                                } else if bresp.hovered() {
+                                                    lerp_color(btn_primary_bg(), ACCENT_WARM, 0.35)
+                                                } else {
+                                                    btn_primary_bg()
+                                                };
+                                                ui.painter().rect_filled(br, CornerRadius::same(13), bg);
+                                                let fg = if in_flight { ACCENT_WARM } else { btn_primary_fg() };
+                                                ui.painter().text(br.center(), egui::Align2::CENTER_CENTER, if in_flight { "Proses..." } else { "Download" }, egui::FontId::proportional(11.0), fg);
+                                                if !in_flight && bresp.hovered() {
+                                                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                                }
+                                                if !in_flight && bresp.clicked() && *dl_modal_open {
+                                                    queue_artist = Some(art_name.clone());
+                                                }
+                                            });
+                                        });
+                                    }
+                                }
                             });
                     });
                 });
@@ -373,6 +439,7 @@ impl SpatialPlayerApp {
             if stop_all {
                 self.scrape_cancel.store(true, Ordering::Relaxed);
                 self.scrape_in_flight.clear();
+                self.artist_in_flight.clear();
                 self.scrape_progress.clear();
                 self.scrape_batch_total = 0;
                 self.scrape_batch_done = 0;
@@ -380,6 +447,8 @@ impl SpatialPlayerApp {
                 self.queue_scrape_all();
             } else if let Some(qi) = queue_one_idx {
                 self.queue_scrape_track(qi);
+            } else if let Some(art_n) = queue_artist {
+                self.queue_scrape_artist(art_n);
             }
         }
     }

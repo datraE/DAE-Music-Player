@@ -1276,3 +1276,176 @@ pub fn save_fetched_to_file(meta: &FetchedMetadata) {
         let _ = tagged.save_to_path(&meta.path, WriteOptions::default());
     }
 }
+
+#[allow(dead_code)]
+#[derive(Clone, Debug)]
+pub struct ArtistInfo {
+    pub name: String,
+    pub genre: String,
+    pub country: String,
+    pub formed_year: String,
+    pub fans: u64,
+    pub albums_count: u64,
+    pub bio: String,
+    pub has_avatar: bool,
+}
+
+pub fn artists_cache_dir() -> PathBuf {
+    let base = std::env::var_os("APPDATA")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("pemutar_musik").join("artists")
+}
+
+fn artist_hash(name: &str) -> String {
+    let mut hash: u64 = 14695981039346656037;
+    for b in name.trim().to_lowercase().as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(1099511628211);
+    }
+    format!("{:016x}", hash)
+}
+
+pub fn artist_info_path(name: &str) -> PathBuf {
+    artists_cache_dir().join(format!("{}.json", artist_hash(name)))
+}
+
+pub fn artist_avatar_path(name: &str) -> PathBuf {
+    artists_cache_dir().join(format!("{}.jpg", artist_hash(name)))
+}
+
+#[allow(dead_code)]
+pub fn load_cached_artist(name: &str) -> Option<ArtistInfo> {
+    let raw = fs::read_to_string(artist_info_path(name)).ok()?;
+    let v: Value = serde_json::from_str(&raw).ok()?;
+    Some(ArtistInfo {
+        name: v.get("name").and_then(|x| x.as_str()).unwrap_or(name).to_string(),
+        genre: v.get("genre").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        country: v.get("country").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        formed_year: v.get("formed_year").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        fans: v.get("fans").and_then(|x| x.as_u64()).unwrap_or(0),
+        albums_count: v.get("albums_count").and_then(|x| x.as_u64()).unwrap_or(0),
+        bio: v.get("bio").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        has_avatar: artist_avatar_path(name).exists(),
+    })
+}
+
+#[allow(dead_code)]
+pub fn fetch_and_save_artist(name: &str) -> Option<ArtistInfo> {
+    let clean = name.trim();
+    if clean.is_empty() || clean == "Artis Tidak Diketahui" {
+        return None;
+    }
+    let agent = make_agent();
+    let mut pic_url = String::new();
+    let mut fans = 0u64;
+    let mut albums_count = 0u64;
+    let mut genre = String::new();
+    let mut country = String::new();
+    let mut formed_year = String::new();
+    let mut bio = String::new();
+
+    let dz_url = format!("https://api.deezer.com/search/artist?q={}&limit=5", percent_encode(clean));
+    if let Some(dz) = get_json(&agent, &dz_url) {
+        if let Some(arr) = dz.get("data").and_then(|d| d.as_array()) {
+            let picked = arr
+                .iter()
+                .find(|it| it.get("name").and_then(|x| x.as_str()).map(|s| s.eq_ignore_ascii_case(clean)).unwrap_or(false))
+                .or_else(|| arr.first());
+            if let Some(it) = picked {
+                pic_url = it
+                    .get("picture_big")
+                    .or_else(|| it.get("picture_medium"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                fans = it.get("nb_fan").and_then(|x| x.as_u64()).unwrap_or(0);
+                albums_count = it.get("nb_album").and_then(|x| x.as_u64()).unwrap_or(0);
+            }
+        }
+    }
+
+    let adb_url = format!("https://www.theaudiodb.com/api/v1/json/2/search.php?s={}", percent_encode(clean));
+    if let Some(adb) = get_json(&agent, &adb_url) {
+        if let Some(it) = adb.get("artists").and_then(|a| a.as_array()).and_then(|a| a.first()) {
+            if pic_url.is_empty() {
+                pic_url = it.get("strArtistThumb").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            }
+            genre = it.get("strGenre").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            country = it.get("strCountry").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            formed_year = it.get("intFormedYear").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            bio = it.get("strBiographyEN").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        }
+    }
+
+    if genre.is_empty() {
+        let it_url = format!("https://itunes.apple.com/search?term={}&entity=musicArtist&limit=3", percent_encode(clean));
+        if let Some(it_json) = get_json(&agent, &it_url) {
+            if let Some(it) = it_json.get("results").and_then(|r| r.as_array()).and_then(|a| a.first()) {
+                genre = it.get("primaryGenreName").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            }
+        }
+    }
+
+    let _ = fs::create_dir_all(artists_cache_dir());
+    let mut has_avatar = artist_avatar_path(clean).exists();
+    if !pic_url.is_empty() && !has_avatar {
+        if let Ok(mut resp) = agent.get(&pic_url).call() {
+            if let Ok(bytes) = resp.body_mut().with_config().limit(4 * 1024 * 1024).read_to_vec() {
+                if !bytes.is_empty() && fs::write(artist_avatar_path(clean), bytes).is_ok() {
+                    has_avatar = true;
+                }
+            }
+        }
+    }
+
+    let json_obj = serde_json::json!({
+        "name": clean,
+        "genre": genre,
+        "country": country,
+        "formed_year": formed_year,
+        "fans": fans,
+        "albums_count": albums_count,
+        "bio": bio
+    });
+    let _ = fs::write(artist_info_path(clean), json_obj.to_string());
+
+    Some(ArtistInfo {
+        name: clean.to_string(),
+        genre,
+        country,
+        formed_year,
+        fans,
+        albums_count,
+        bio,
+        has_avatar,
+    })
+}
+
+#[allow(dead_code)]
+pub fn cleanup_unused_artists(active_artists: &[String]) {
+    let dir = artists_cache_dir();
+    if !dir.exists() {
+        return;
+    }
+    let mut keep_files = std::collections::HashSet::new();
+    for a in active_artists {
+        let clean = a.trim();
+        if !clean.is_empty() && clean != "Artis Tidak Diketahui" {
+            let h = artist_hash(clean);
+            keep_files.insert(format!("{}.json", h));
+            keep_files.insert(format!("{}.jpg", h));
+        }
+    }
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if let Some(fname) = p.file_name().and_then(|n| n.to_str()) {
+                if !keep_files.contains(fname) {
+                    let _ = fs::remove_file(p);
+                }
+            }
+        }
+    }
+}
