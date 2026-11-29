@@ -221,9 +221,17 @@ impl SpatialPlayerApp {
                 )));
 
         let avail_w = ui.available_width();
-        let panel_rect = ui.max_rect(); 
+        let panel_rect = ui.max_rect();
         let avail_h = ui.available_height().max(180.0);
-        let left_w = (avail_w * 0.36).clamp(190.0, 320.0);
+        let w_t = ((avail_w - 820.0) / 360.0).clamp(0.0, 1.0);
+        let h_t = ((avail_h - 490.0) / 110.0).clamp(0.0, 1.0);
+        let mut big_t = (w_t + h_t) * 0.5;
+        if self.lyrics_fullscreen {
+            big_t = big_t.max(0.85);
+        }
+        let lyr_scale_id = egui::Id::from(egui::ViewportId::ROOT).with("lyrics_user_font_scale");
+        let mut lyr_scale = ctx.data_mut(|d| *d.get_temp_mut_or(lyr_scale_id, 1.0_f32));
+        let left_w = (avail_w * (0.36 - 0.04 * big_t)).clamp(190.0, 320.0 + 110.0 * big_t);
         let right_w = (avail_w - left_w - 22.0).max(200.0);
 
         let current_secs = if self.is_seeking {
@@ -265,7 +273,7 @@ impl SpatialPlayerApp {
         }
 
         let mut seek_to_secs: Option<f32> = None;
-        let mut fs_media_act: u8 = 0; 
+        let mut fs_media_act: u8 = 0;
 
         ui.horizontal_top(|ui| {
             // SISI KIRI: Cover Besar 3D + Info Lagu (Posisi di tengah vertikal!)
@@ -273,14 +281,13 @@ impl SpatialPlayerApp {
                 Vec2::new(left_w, avail_h),
                 egui::Layout::top_down(egui::Align::Center),
                 |ui| {
-                    let ctrl_extra = if self.lyrics_fullscreen { 48.0 } else { 0.0 }; 
+                    let ctrl_extra = if self.lyrics_fullscreen { 48.0 } else { 0.0 };
                     let cov_side = (left_w - 24.0)
-                        .min((avail_h - 106.0 - ctrl_extra).max(110.0))
-                        .clamp(110.0, 270.0);
+                        .min((avail_h - (106.0 + 24.0 * big_t) - ctrl_extra).max(110.0))
+                        .clamp(110.0, 270.0 + 90.0 * big_t);
                     let cov_sz = Vec2::splat(cov_side);
-                    let est_block_h = cov_side + 16.0 + 72.0 + ctrl_extra;
+                    let est_block_h = cov_side + 16.0 + (72.0 + 24.0 * big_t) + ctrl_extra;
                     let top_pad = ((avail_h - est_block_h) * 0.5).max(0.0);
-
 
                     ui.add_space(top_pad);
                     if let Some(tex) = &self.active_cover {
@@ -305,19 +312,19 @@ impl SpatialPlayerApp {
 
                     ui.add_space(16.0);
                     ui.allocate_ui_with_layout(
-                        Vec2::new(left_w - 12.0, 80.0),
+                        Vec2::new(left_w - 12.0, 80.0 + 28.0 * big_t),
                         egui::Layout::top_down(egui::Align::Center),
-                        |ui| { 
+                        |ui| {
                             ui.label(
                                 RichText::new(&track.title)
-                                    .size(18.0)
+                                    .size(18.0 + 6.0 * big_t)
                                     .strong()
                                     .color(Color32::WHITE),
                             );
                             ui.add_space(3.0);
                             ui.label(
                                 RichText::new(&track.artist)
-                                    .size(13.0)
+                                    .size(13.0 + 3.0 * big_t)
                                     .strong()
                                     .color(Color32::from_white_alpha(220)),
                             );
@@ -328,10 +335,10 @@ impl SpatialPlayerApp {
                                     track.album,
                                     format_duration(track.duration)
                                 ))
-                                .size(11.5)
+                                .size(11.5 + 2.0 * big_t)
                                 .color(Color32::from_white_alpha(155)),
                             );
-                        }, 
+                        },
                     );
                     if self.lyrics_fullscreen {
                         ui.add_space(10.0);
@@ -463,15 +470,17 @@ impl SpatialPlayerApp {
                 Vec2::new(right_w, avail_h),
                 egui::Layout::top_down(egui::Align::LEFT),
                 |ui| {
+                    let pad_x = (24.0 + 20.0 * big_t).round() as i8;
+                    let pad_y = (18.0 + 10.0 * big_t).round() as i8;
                     let _card_resp = egui::Frame::new()
                         .fill(Color32::from_black_alpha(36))
                         .corner_radius(CornerRadius::same(10))
                         .stroke(Stroke::new(1.0, Color32::from_white_alpha(22)))
-                        .inner_margin(Margin::symmetric(24, 18))
+                        .inner_margin(Margin::symmetric(pad_x, pad_y))
                         .show(ui, |ui| {
-                            let card_inner_h = (avail_h - 38.0).max(140.0);
+                            let card_inner_h = (avail_h - (pad_y as f32 * 2.0 + 2.0)).max(140.0);
                             ui.set_min_size(Vec2::new(
-                                (right_w - 50.0).max(160.0),
+                                (right_w - (pad_x as f32 * 2.0 + 2.0)).max(160.0),
                                 card_inner_h,
                             ));
 
@@ -479,16 +488,20 @@ impl SpatialPlayerApp {
                                 ui.centered_and_justified(|ui| {
                                     ui.vertical_centered(|ui| {
                                         ui.add_space((avail_h * 0.30).max(16.0));
-                                        ui.label( 
+                                        ui.label(
                                             RichText::new("Lirik belum tersedia untuk lagu ini")
-                                                .size(14.5)
+                                                .size(14.5 + 5.5 * big_t)
                                                 .strong()
                                                 .color(Color32::WHITE),
                                         );
                                         ui.add_space(8.0);
                                         if self.missing_map.get(&track.path).map(|m| m.need_lyrics).unwrap_or(false) {
                                             if self.scrape_in_flight.contains(&track.path) {
-                                                ui.label(RichText::new("Sedang mencari lirik...").size(12.0).color(Color32::from_white_alpha(215)));
+                                                ui.label(
+                                                    RichText::new("Sedang mencari lirik...")
+                                                        .size(12.0 + 3.0 * big_t)
+                                                        .color(Color32::from_white_alpha(215)),
+                                                );
                                             } else if let Some(cur_idx) = self.current_index {
                                                 let find_btn = egui::Button::new(
                                                     RichText::new("Cari Lirik Otomatis").size(12.0).strong().color(TEXT_INK),
@@ -499,7 +512,7 @@ impl SpatialPlayerApp {
                                                     self.queue_scrape_track(cur_idx);
                                                 }
                                             }
-                                        } 
+                                        }
                                     });
                                 });
                                 return;
@@ -516,7 +529,14 @@ impl SpatialPlayerApp {
                                             matches!(e, egui::Event::MouseWheel { delta, .. } if delta.y.abs() > 0.01)
                                         })
                                 });
-                            if self.lyrics_is_synced && user_scrolled {
+                            let bar_zone_x = ui.clip_rect().right() - 28.0;
+                            let pointer_on_bar = ctx
+                                .input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()))
+                                .map(|p| ui.clip_rect().contains(p) && p.x >= bar_zone_x)
+                                .unwrap_or(false);
+                            let dragging_bar = (pointer_on_bar && ctx.input(|i| i.pointer.primary_down()))
+                                || (pointer_in_lyrics && ctx.input(|i| i.pointer.is_decidedly_dragging()));
+                            if self.lyrics_is_synced && (user_scrolled || dragging_bar) {
                                 manual_until = now + 3.0;
                             }
 
@@ -547,10 +567,10 @@ impl SpatialPlayerApp {
                                     ui.add_space((card_inner_h * 0.34).max(24.0));
                                 }
 
-                                if is_translating { 
+                                if is_translating {
                                     ui.label(
                                         RichText::new("Menerjemahkan lirik...")
-                                            .size(11.0)
+                                            .size(11.0 + 2.5 * big_t)
                                             .color(Color32::from_white_alpha(150)),
                                     );
                                     ui.add_space(8.0);
@@ -584,8 +604,8 @@ impl SpatialPlayerApp {
                                         175.0 + 80.0 * eased
                                     };
                                     let txt_col = Color32::from_white_alpha(target_alpha.round() as u8);
-                                    let font_sz = 14.5 + 3.5 * eased;
-                                    let x_shift = eased * 8.0;
+                                    let font_sz = ((14.5 + 8.5 * big_t) + (3.5 + 3.0 * big_t) * eased) * lyr_scale;
+                                    let x_shift = eased * (8.0 + 5.0 * big_t) * lyr_scale.min(1.25);
 
                                     let tr1_opt = tr1_lines.get(i).map(|s| s.trim()).filter(|s| !s.is_empty());
                                     let tr2_opt = tr2_lines.get(i).map(|s| s.trim()).filter(|s| !s.is_empty());
@@ -613,7 +633,7 @@ impl SpatialPlayerApp {
                                                         let mut clicked_any = ui.add(egui::Label::new(rt).sense(sense)).clicked();
 
                                                         if !line.text.is_empty() {
-                                                            let tr_sz = 11.5 + 2.0 * eased;
+                                                            let tr_sz = ((11.5 + 4.5 * big_t) + (2.0 + 1.0 * big_t) * eased) * lyr_scale;
                                                             if let Some(t1) = tr1_opt {
                                                                 let c1 = Color32::from_white_alpha((target_alpha * 0.80).round() as u8);
                                                                 if ui.add(egui::Label::new(RichText::new(t1).size(tr_sz).color(c1)).sense(sense)).clicked() {
@@ -634,9 +654,11 @@ impl SpatialPlayerApp {
                                                 if eased > 0.02 {
                                                     let bar_h = (blk_r.height() - 4.0).max(8.0) * eased;
                                                     let cy = blk_r.center().y;
+                                                    let bar_w = 3.5 + 1.5 * big_t;
+                                                    let bar_off = 11.0 + 3.0 * big_t;
                                                     let bar = Rect::from_min_max(
-                                                        Pos2::new(blk_r.left() - 11.0, cy - bar_h * 0.5),
-                                                        Pos2::new(blk_r.left() - 7.5, cy + bar_h * 0.5),
+                                                        Pos2::new(blk_r.left() - bar_off, cy - bar_h * 0.5),
+                                                        Pos2::new(blk_r.left() - (bar_off - bar_w), cy + bar_h * 0.5),
                                                     );
                                                     let bar_col = Color32::from_white_alpha((eased * 235.0) as u8);
                                                     ui.painter().rect_filled(bar, CornerRadius::same(2), bar_col);
@@ -663,8 +685,9 @@ impl SpatialPlayerApp {
                                     }
 
                                     let has_tr = !line.text.is_empty() && (tr1_opt.is_some() || tr2_opt.is_some());
-                                    ui.add_space((if has_tr { 12.0 } else { 9.0 }) + 3.0 * eased);
-                                } 
+                                    let base_gap = (if has_tr { 12.0 + 9.0 * big_t } else { 9.0 + 7.0 * big_t }) * lyr_scale;
+                                    ui.add_space(base_gap + (3.0 + 3.0 * big_t) * lyr_scale * eased);
+                                }
 
                                 if self.lyrics_is_synced {
                                     ui.add_space((card_inner_h * 0.45).max(48.0));
@@ -696,8 +719,8 @@ impl SpatialPlayerApp {
                 let _ = self.player.try_seek(Duration::from_secs_f32(t_sec));
             }
         }
-        
-        match fs_media_act { 
+
+        match fs_media_act {
             1 => self.shuffle = !self.shuffle,
             2 => self.prev_track(&ctx),
             3 => self.toggle_play_pause(&ctx),
@@ -781,6 +804,90 @@ impl SpatialPlayerApp {
             });
         }
 
+        let card_pad_x = (24.0 + 20.0 * big_t).round();
+        let zoom_prox = Rect::from_min_max(
+            panel_rect.right_bottom() - Vec2::new(card_pad_x + 150.0, 90.0),
+            panel_rect.right_bottom() + Vec2::new(26.0, 20.0),
+        );
+        let near_bot_right = !self.account_modal_open
+            && ctx
+                .input(|i| i.pointer.hover_pos())
+                .map(|p| zoom_prox.contains(p))
+                .unwrap_or(false);
+        let zoom_reveal = ctx.animate_bool_with_time(
+            ui.scope_id().with("lyr_zoom_btns_reveal"),
+            near_bot_right,
+            0.20,
+        );
+        if zoom_reveal > 0.01 {
+            let y_slide = (1.0 - zoom_reveal) * 4.0;
+            let z_pos = Pos2::new(
+                panel_rect.right() - card_pad_x - 122.0,
+                panel_rect.bottom() - 28.0 + y_slide,
+            );
+            egui::Area::new(ui.scope_id().with("lyr_zoom_area"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(z_pos)
+                .show(&ctx, |ui| {
+                    ui.set_opacity(zoom_reveal);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        let r_m = ui.add_sized(
+                            [24.0, 22.0],
+                            egui::Button::new(
+                                RichText::new("-")
+                                    .size(15.0)
+                                    .strong()
+                                    .color(Color32::from_white_alpha(225)),
+                            )
+                            .fill(Color32::TRANSPARENT),
+                        );
+                        if r_m.hovered() {
+                            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if r_m.on_hover_text("Perkecil teks lirik").clicked() {
+                            lyr_scale = (lyr_scale - 0.10).max(0.50);
+                            ctx.request_repaint();
+                        }
+
+                        let r_p = ui.add_sized(
+                            [42.0, 22.0],
+                            egui::Button::new(
+                                RichText::new(format!("{:.0}%", lyr_scale * 100.0))
+                                    .size(11.5)
+                                    .color(Color32::from_white_alpha(185)),
+                            )
+                            .fill(Color32::TRANSPARENT),
+                        );
+                        if r_p.hovered() {
+                            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if r_p.on_hover_text("Reset ukuran (100%)").clicked() {
+                            lyr_scale = 1.0;
+                            ctx.request_repaint();
+                        }
+
+                        let r_pl = ui.add_sized(
+                            [24.0, 22.0],
+                            egui::Button::new(
+                                RichText::new("+")
+                                    .size(15.0)
+                                    .strong()
+                                    .color(Color32::from_white_alpha(225)),
+                            )
+                            .fill(Color32::TRANSPARENT),
+                        );
+                        if r_pl.hovered() {
+                            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if r_pl.on_hover_text("Perbesar teks lirik").clicked() {
+                            lyr_scale = (lyr_scale + 0.10).min(1.60);
+                            ctx.request_repaint();
+                        }
+                    });
+                });
+        }
+
         if close_now {
             if self.lyrics_fullscreen {
                 self.lyrics_fullscreen = false;
@@ -789,7 +896,8 @@ impl SpatialPlayerApp {
                 self.show_lyrics = false;
             }
         }
-    } 
+    }
+
     pub(crate) fn render_floating_lyrics(&mut self, ui: &mut egui::Ui) {
         if !self.floating_lyrics {
             return;
